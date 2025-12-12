@@ -109,9 +109,14 @@ export default function App() {
     setIsDragOver(false);
   }, []);
 
-  // 粘贴处理
+  // 粘贴处理（忽略输入框和文本区域内的粘贴）
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement;
+      // 如果粘贴目标是输入框或文本区域，不触发解析逻辑
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") {
+        return;
+      }
       const text = e.clipboardData?.getData("text");
       if (text && text.trim()) {
         parseJsonl(text);
