@@ -1,16 +1,19 @@
 // 主内容区组件
 
-import { useMemo } from "react";
+import { useMemo, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SearchIcon, EmptyIcon } from "@/components/icons";
+import { SearchIcon, EmptyIcon, CloseIcon } from "@/components/icons";
 import { JsonCard } from "@/components/viewer/JsonCard";
 import { TableView } from "@/components/viewer/TableView";
 import { RawView } from "@/components/viewer/RawView";
 import { Pagination } from "@/components/Pagination";
 import type { JsonLine, ViewMode } from "@/types";
+
+// 列筛选类型
+export type ColumnFilters = Record<string, Set<string>>;
 
 interface ViewerContentProps {
   lines: JsonLine[];
@@ -37,13 +40,78 @@ export function ViewerContent({
   onCopy,
   onClear,
 }: ViewerContentProps) {
+  // 列筛选状态
+  const [columnFilters, setColumnFilters] = useState<ColumnFilters>({});
+
   const errorCount = useMemo(() => lines.filter((l) => l.error).length, [lines]);
 
+  // 提取所有列名
+  const allKeys = useMemo(() => {
+    const keys = new Set<string>();
+    lines.forEach((item) => {
+      if (item.parsed) {
+        Object.keys(item.parsed).forEach((k) => keys.add(k));
+      }
+    });
+    return Array.from(keys);
+  }, [lines]);
+
+  // 计算每列的唯一值及其出现次数
+  const columnUniqueValues = useMemo(() => {
+    const valuesMap: Record<string, Map<string, number>> = {};
+    allKeys.forEach((key) => {
+      valuesMap[key] = new Map<string, number>();
+    });
+    lines.forEach((item) => {
+      if (item.parsed) {
+        allKeys.forEach((key) => {
+          const value = item.parsed?.[key];
+          if (value !== undefined) {
+            const strValue = typeof value === "object" ? JSON.stringify(value) : String(value);
+            const currentCount = valuesMap[key].get(strValue) || 0;
+            valuesMap[key].set(strValue, currentCount + 1);
+          }
+        });
+      }
+    });
+    return valuesMap;
+  }, [lines, allKeys]);
+
+  // 统一的筛选逻辑：搜索 + 列筛选
   const filteredLines = useMemo(() => {
-    if (!searchQuery.trim()) return lines;
-    const query = searchQuery.toLowerCase();
-    return lines.filter((line) => line.raw.toLowerCase().includes(query));
-  }, [lines, searchQuery]);
+    let result = lines;
+
+    // 应用搜索筛选
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter((line) => line.raw.toLowerCase().includes(query));
+    }
+
+    // 应用列筛选
+    const activeFilters = Object.entries(columnFilters).filter(([, values]) => values.size > 0);
+    if (activeFilters.length > 0) {
+      result = result.filter((line) => {
+        if (!line.parsed) return false;
+        return activeFilters.every(([key, allowedValues]) => {
+          const value = line.parsed?.[key];
+          if (value === undefined) return false;
+          const strValue = typeof value === "object" ? JSON.stringify(value) : String(value);
+          return allowedValues.has(strValue);
+        });
+      });
+    }
+
+    return result;
+  }, [lines, searchQuery, columnFilters]);
+
+  // 判断是否有激活的筛选
+  const hasActiveFilters = Object.values(columnFilters).some((values) => values.size > 0);
+
+  // 清除所有列筛选
+  const clearAllFilters = useCallback(() => {
+    setColumnFilters({});
+    onPageChange(1);
+  }, [onPageChange]);
 
   const totalPages = Math.ceil(filteredLines.length / itemsPerPage);
 
@@ -67,9 +135,15 @@ export function ViewerContent({
             错误行: {errorCount}
           </Badge>
         )}
-        {searchQuery && (
+        {(searchQuery || hasActiveFilters) && (
           <Badge variant='outline' className='text-xs'>
             匹配结果: {filteredLines.length}
+          </Badge>
+        )}
+        {hasActiveFilters && (
+          <Badge variant='secondary' className='text-xs cursor-pointer hover:bg-destructive/20 flex items-center gap-1' onClick={clearAllFilters}>
+            <CloseIcon />
+            清除筛选
           </Badge>
         )}
       </div>
@@ -124,7 +198,17 @@ export function ViewerContent({
             ))}
           </div>
         ) : viewMode === "table" ? (
-          <TableView items={paginatedLines} onCopy={onCopy} />
+          <TableView
+            items={paginatedLines}
+            allKeys={allKeys}
+            columnUniqueValues={columnUniqueValues}
+            columnFilters={columnFilters}
+            onColumnFiltersChange={(key, values) => {
+              setColumnFilters((prev) => ({ ...prev, [key]: values }));
+              onPageChange(1);
+            }}
+            onCopy={onCopy}
+          />
         ) : (
           <RawView items={paginatedLines} />
         )}
@@ -134,3 +218,4 @@ export function ViewerContent({
     </>
   );
 }
+

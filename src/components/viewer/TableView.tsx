@@ -1,32 +1,29 @@
 // 表格视图组件
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { CopyIcon } from "@/components/icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { CopyIcon, FilterIcon } from "@/components/icons";
 import { formatJsonWithHighlight } from "@/utils/json-formatter";
+import { FilterList } from "@/components/viewer/FilterList";
 import type { JsonLine } from "@/types";
+import type { ColumnFilters } from "@/components/ViewerContent";
 
 interface TableViewProps {
   items: JsonLine[];
+  allKeys: string[];
+  columnUniqueValues: Record<string, Map<string, number>>;
+  columnFilters: ColumnFilters;
+  onColumnFiltersChange: (key: string, values: Set<string>) => void;
   onCopy: (text: string) => void;
 }
 
-export function TableView({ items, onCopy }: TableViewProps) {
+export function TableView({ items, allKeys, columnUniqueValues, columnFilters, onColumnFiltersChange, onCopy }: TableViewProps) {
   const [selectedRow, setSelectedRow] = useState<JsonLine | null>(null);
   const [selectedField, setSelectedField] = useState<string | null>(null);
-
-  const allKeys = useMemo(() => {
-    const keys = new Set<string>();
-    items.forEach((item) => {
-      if (item.parsed) {
-        Object.keys(item.parsed).forEach((k) => keys.add(k));
-      }
-    });
-    return Array.from(keys);
-  }, [items]);
 
   const handleCellClick = (item: JsonLine, key: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -56,6 +53,35 @@ export function TableView({ items, onCopy }: TableViewProps) {
     return formatJsonWithHighlight(selectedRow.parsed);
   };
 
+  // 切换单个值的选中状态
+  const toggleFilterValue = (key: string, value: string) => {
+    const currentValues = columnFilters[key] || new Set<string>();
+    const newValues = new Set(currentValues);
+    if (newValues.has(value)) {
+      newValues.delete(value);
+    } else {
+      newValues.add(value);
+    }
+    onColumnFiltersChange(key, newValues);
+  };
+
+  // 全选该列的所有值
+  const selectAllValues = (key: string) => {
+    const allValuesMap = columnUniqueValues[key] || new Map<string, number>();
+    onColumnFiltersChange(key, new Set(allValuesMap.keys()));
+  };
+
+  // 清除该列的筛选
+  const clearColumnFilter = (key: string) => {
+    onColumnFiltersChange(key, new Set<string>());
+  };
+
+  // 检查某列是否有激活的筛选
+  const isColumnFiltered = (key: string) => {
+    const values = columnFilters[key];
+    return values && values.size > 0;
+  };
+
   if (allKeys.length === 0) {
     return (
       <div className='text-center py-8 text-muted-foreground'>
@@ -71,11 +97,38 @@ export function TableView({ items, onCopy }: TableViewProps) {
           <thead>
             <tr className='bg-muted/50'>
               <th className='sticky top-0 px-2 py-1.5 text-left font-semibold text-muted-foreground border-b whitespace-nowrap'>#</th>
-              {allKeys.map((key) => (
-                <th key={key} className='sticky top-0 px-2 py-1.5 text-left font-semibold text-muted-foreground border-b whitespace-nowrap'>
-                  {key}
-                </th>
-              ))}
+              {allKeys.map((key) => {
+                const valuesMap = columnUniqueValues[key] || new Map<string, number>();
+                // 按出现次数降序排列
+                const sortedValues = Array.from(valuesMap.entries()).sort((a, b) => b[1] - a[1]);
+                const currentFilterValues = columnFilters[key] || new Set<string>();
+                const isFiltered = isColumnFiltered(key);
+
+                return (
+                  <th key={key} className='sticky top-0 px-2 py-1.5 text-left font-semibold text-muted-foreground border-b whitespace-nowrap'>
+                    <div className='flex items-center gap-1'>
+                      <span>{key}</span>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <button className={`p-0.5 rounded hover:bg-muted transition-colors ${isFiltered ? "bg-primary/20" : ""}`} title='筛选此列'>
+                            <FilterIcon active={isFiltered} />
+                          </button>
+                        </PopoverTrigger>
+                        <PopoverContent className='w-56 p-2' align='start' onClick={(e) => e.stopPropagation()}>
+                          <FilterList
+                            columnKey={key}
+                            sortedValues={sortedValues}
+                            currentFilterValues={currentFilterValues}
+                            onToggleValue={toggleFilterValue}
+                            onSelectAll={selectAllValues}
+                            onClear={clearColumnFilter}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  </th>
+                );
+              })}
               <th className='sticky top-0 px-2 py-1.5 text-left font-semibold text-muted-foreground border-b whitespace-nowrap'>操作</th>
             </tr>
           </thead>
@@ -151,3 +204,4 @@ export function TableView({ items, onCopy }: TableViewProps) {
     </>
   );
 }
+
